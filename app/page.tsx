@@ -174,7 +174,8 @@ function goalStatus(value: number, total: number) {
 }
 
 function formatTime(value: string) {
-  return new Intl.DateTimeFormat("es-AR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Buenos_Aires" }).format(new Date(value));
+  const { hour, minute } = getArgentinaParts(new Date(value));
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 function getArgentinaParts(date: Date) {
@@ -184,6 +185,7 @@ function getArgentinaParts(date: Date) {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
+    minute: "2-digit",
     hourCycle: "h23",
   }).formatToParts(date);
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -192,6 +194,7 @@ function getArgentinaParts(date: Date) {
     month: Number(values.month),
     day: Number(values.day),
     hour: Number(values.hour),
+    minute: Number(values.minute),
   };
 }
 
