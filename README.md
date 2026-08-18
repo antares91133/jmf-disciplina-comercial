@@ -7,7 +7,9 @@ Dashboard personal de Jesús Martín para registrar actividad inmobiliaria, visu
 - Registro compartido de actividades desde distintos equipos.
 - Lectura y registro directo en la base `🗨️ TOUCHES` de Notion.
 - Métricas de conversaciones, seguimientos y bloques de foco.
-- Visualización del ritmo semanal, embudos y próximas acciones.
+- Visualización del ritmo por hoy, semana, mes o trimestre.
+- Diez charts de desglose por cada opción del campo `TIPO` de `TOUCHES`.
+- Embudos y próximas acciones.
 - Acceso independiente protegido por una clave propia.
 - Diseño responsive con identidad visual de Jesús Martín Frade.
 

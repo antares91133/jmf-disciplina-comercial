@@ -40,8 +40,14 @@ test("uses TOUCHES in Notion and local brand assets", async () => {
   assert.match(layout, /lang="es-AR"/);
   assert.match(page, /Fuente activa · TOUCHES de Notion/);
   assert.match(page, /MODO REAL/);
+  assert.match(page, /label: "Trimestre"/);
+  assert.match(page, /TOUCHES por TIPO/);
+  for (const touchType of ["P-LIST", "WP", "CALL", "1 A 1", "EMAIL", "VISITA", "ACM \/ TASACIÓN", "SEGUIMIENTO", "DOCUMENTO", "OTRO"]) {
+    assert.match(page, new RegExp(`key: "${touchType}"`));
+  }
   assert.match(route, /2a1716af-c1cf-8046-805b-000b99a670df/);
   assert.match(route, /data_sources\/\$\{TOUCHES_DATA_SOURCE_ID\}\/query/);
+  assert.match(route, /touchType/);
   assert.match(route, /api\.notion\.com\/v1\/pages/);
   assert.match(route, /NOTION_API_KEY/);
   assert.doesNotMatch(page, /OneDrive|AppData|codex-clipboard/i);

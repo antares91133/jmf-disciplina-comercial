@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 
-type Period = "today" | "week" | "month";
+type Period = "today" | "week" | "month" | "quarter";
 type FunnelKey = "owners" | "buyers";
 type Theme = "system" | "light" | "dark";
 type ActivityType = "Prospección" | "Llamada" | "Seguimiento" | "Reunión" | "Tasación" | "Visita" | "Oferta" | "Captación";
@@ -25,6 +25,7 @@ type Activity = {
   priority?: string;
   summary?: string;
   source?: "TOUCHES";
+  touchType?: string;
 };
 
 type StoredState = {
@@ -82,7 +83,31 @@ const periodData = {
     actual: [20, 22, 19, 21, 0],
     plan: [20, 20, 20, 20, 20],
   },
+  quarter: {
+    label: "Trimestre",
+    completed: 246,
+    planned: 300,
+    conversations: [213, 240],
+    followups: [144, 156],
+    focus: [45, 48],
+    labels: ["Mes 1", "Mes 2", "Mes 3"],
+    actual: [84, 81, 81],
+    plan: [100, 100, 100],
+  },
 };
+
+const touchTypes = [
+  { key: "P-LIST", label: "P-LIST", detail: "Prospección de base", accent: "#3b82f6" },
+  { key: "WP", label: "WP", detail: "WhatsApp", accent: "#22c55e" },
+  { key: "CALL", label: "CALL", detail: "Llamadas", accent: "#8b5cf6" },
+  { key: "1 A 1", label: "1 A 1", detail: "Reuniones personales", accent: "#ec4899" },
+  { key: "EMAIL", label: "EMAIL", detail: "Correos enviados", accent: "#06b6d4" },
+  { key: "VISITA", label: "VISITA", detail: "Visitas a propiedades", accent: "#f59e0b" },
+  { key: "ACM / TASACIÓN", label: "ACM / TASACIÓN", detail: "Análisis y tasaciones", accent: "#d4a84f" },
+  { key: "SEGUIMIENTO", label: "SEGUIMIENTO", detail: "Seguimientos comerciales", accent: "#14b8a6" },
+  { key: "DOCUMENTO", label: "DOCUMENTO", detail: "Gestión documental", accent: "#64748b" },
+  { key: "OTRO", label: "OTRO", detail: "Otras acciones", accent: "#f97316" },
+] as const;
 
 const navigation = [
   ["◉", "Hoy", "today-section"],
@@ -242,7 +267,8 @@ function isInPeriod(activity: Activity, period: Period) {
     const mondayOffset = (currentDayOfWeek + 6) % 7;
     return activityDay >= nowDay - mondayOffset;
   }
-  return dateParts.year === nowParts.year && dateParts.month === nowParts.month;
+  if (period === "month") return dateParts.year === nowParts.year && dateParts.month === nowParts.month;
+  return dateParts.year === nowParts.year && Math.floor((dateParts.month - 1) / 3) === Math.floor((nowParts.month - 1) / 3);
 }
 
 function getActivityBucketIndex(activity: Activity, period: Period) {
@@ -259,7 +285,8 @@ function getActivityBucketIndex(activity: Activity, period: Period) {
     const mondayIndex = (dayOfWeek + 6) % 7;
     return Math.min(4, mondayIndex);
   }
-  return Math.min(4, Math.floor((parts.day - 1) / 7));
+  if (period === "month") return Math.min(4, Math.floor((parts.day - 1) / 7));
+  return (parts.month - 1) % 3;
 }
 
 export default function Home() {
@@ -271,7 +298,7 @@ export default function Home() {
   const [dismissedAlerts, setDismissedAlerts] = useState<string[]>([]);
   const [completedActions, setCompletedActions] = useState<string[]>([]);
   const [theme, setTheme] = useState<Theme>("system");
-  const [demoMode, setDemoMode] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [toast, setToast] = useState("");
@@ -305,7 +332,6 @@ export default function Home() {
           if (Array.isArray(stored.completedActions)) setCompletedActions(stored.completedActions);
         }
         if (stored.theme) setTheme(stored.theme);
-        if (typeof stored.demoMode === "boolean") setDemoMode(stored.demoMode);
       }
       if (readIssue) {
         setStorageIssue(readIssue);
@@ -375,7 +401,11 @@ export default function Home() {
   }, [formOpen]);
 
   const scopedActivities = useMemo(() => activities.filter((activity) => activity.status !== "Pendiente" && activity.status !== "Cancelada" && isInPeriod(activity, period)), [activities, period]);
-  const template = periodData[period];
+  const periodTemplate = periodData[period];
+  const currentParts = getArgentinaParts(new Date());
+  const quarterStartMonth = Math.floor((currentParts.month - 1) / 3) * 3;
+  const quarterLabels = [0, 1, 2].map((offset) => new Intl.DateTimeFormat("es-AR", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(currentParts.year, quarterStartMonth + offset, 1))).replace(".", ""));
+  const template = period === "quarter" ? { ...periodTemplate, labels: quarterLabels } : periodTemplate;
   const base = demoMode ? template : {
     ...template,
     completed: 0,
@@ -401,6 +431,13 @@ export default function Home() {
   const actualBars = [...base.actual];
   scopedActivities.forEach((activity) => { actualBars[getActivityBucketIndex(activity, period)] += 1; });
   const maximum = Math.max(...actualBars, ...base.plan, 1);
+  const touchTypeCharts = touchTypes.map((touchType) => {
+    const matching = scopedActivities.filter((activity) => activity.touchType === touchType.key);
+    const bars = template.labels.map(() => 0);
+    matching.forEach((activity) => { bars[getActivityBucketIndex(activity, period)] += 1; });
+    return { ...touchType, total: matching.length, bars, maximum: Math.max(...bars, 1) };
+  });
+  const totalTouchesInPeriod = touchTypeCharts.reduce((sum, chart) => sum + chart.total, 0);
   const funnel = funnels[funnelKey];
   const visibleAlerts = alerts.filter((alert) => !dismissedAlerts.includes(alert.id));
   const visibleActions = nextActions.filter((action) => !completedActions.includes(action.id));
@@ -600,7 +637,7 @@ export default function Home() {
         <section className="work-grid" id="activity-section">
           <article className="content-panel rhythm-panel" aria-labelledby="rhythm-title">
             <div className="panel-title-row"><div><h2 id="rhythm-title">Ritmo de {base.label.toLowerCase()}</h2><p>Actividades comerciales registradas vs planificadas</p></div><div className="chart-legend"><span><i className="real" />Real</span><span><i className="plan" />Plan</span></div></div>
-            <div className="bar-chart" role="img" aria-label={`${completed} de ${base.planned} acciones completadas. ${base.labels.map((label, index) => `${label}: real ${actualBars[index]}, plan ${base.plan[index]}`).join("; ")}`}>
+            <div className="bar-chart" style={{ gridTemplateColumns: `repeat(${base.labels.length}, minmax(0, 1fr))` }} role="img" aria-label={`${completed} de ${base.planned} acciones completadas. ${base.labels.map((label, index) => `${label}: real ${actualBars[index]}, plan ${base.plan[index]}`).join("; ")}`}>
               {base.labels.map((label, index) => <div className="bar-group" key={label}><span className="chart-bar real" style={{ height: `${Math.max(2, (actualBars[index] / maximum) * 100)}%` }}><b>{actualBars[index]}</b></span><span className="chart-bar plan" style={{ height: `${Math.max(2, (base.plan[index] / maximum) * 100)}%` }}><b>{base.plan[index]}</b></span><small>{label}</small></div>)}
             </div>
             <div className="chart-footer"><span><strong>{completed} de {base.planned}</strong> actividades</span><span>{completed > base.planned ? `Meta superada por ${completed - base.planned}` : `Brecha: ${base.planned - completed} actividades`}</span></div>
@@ -622,6 +659,22 @@ export default function Home() {
               <div className="focus-callout"><span aria-hidden="true">◎</span><span><strong>Regla:</strong> avanzá primero lo vencido y lo que vence hoy.</span></div>
             </>}
           </article>
+        </section>
+
+        <section className="content-panel type-analysis-panel" aria-labelledby="type-analysis-title">
+          <div className="panel-title-row type-analysis-heading"><div><p className="eyebrow">Desglose de actividad</p><h2 id="type-analysis-title">TOUCHES por TIPO · {template.label.toLowerCase()}</h2><p>Un chart por cada opción select del campo TIPO en Notion · solo actividades realizadas</p></div><span className="type-total"><strong>{totalTouchesInPeriod}</strong> touches</span></div>
+          <div className="type-chart-grid">
+            {touchTypeCharts.map((chart) => {
+              const share = totalTouchesInPeriod ? Math.round((chart.total / totalTouchesInPeriod) * 100) : 0;
+              return <article className="type-chart-card" key={chart.key} style={{ "--type-accent": chart.accent } as CSSProperties}>
+                <div className="type-card-heading"><span><strong>{chart.label}</strong><small>{chart.detail}</small></span><span className="type-count">{chart.total}</span></div>
+                <div className="mini-bar-chart" role="img" aria-label={`${chart.label}: ${chart.total} actividades, ${share}% del total. ${template.labels.map((label, index) => `${label}: ${chart.bars[index]}`).join("; ")}`}>
+                  {chart.bars.map((value, index) => <span className="mini-bar-column" key={`${chart.key}-${template.labels[index]}`}><i style={{ height: `${Math.max(4, (value / chart.maximum) * 100)}%` }}><b>{value}</b></i><small>{template.labels[index]}</small></span>)}
+                </div>
+                <div className="type-card-footer"><span>{share}% del período</span><span className={chart.total ? "active-type" : "empty-type"}>{chart.total ? "Con actividad" : "Sin actividad"}</span></div>
+              </article>;
+            })}
+          </div>
         </section>
 
         <section className="process-grid" id="funnel-section">

@@ -130,6 +130,7 @@ function notionResult(value: string) {
 
 function toActivity(page: NotionPage) {
   const properties = page.properties;
+  const touchType = selectName(properties.TIPO);
   const contact = richText(properties.ACTIVIDAD, "title") || "Touche sin título";
   const status = selectName(properties["ESTADO ACTIVIDAD"]) || "Pendiente";
   const touchDate = dateStart(properties["FECHA TOUCHE"]);
@@ -141,7 +142,8 @@ function toActivity(page: NotionPage) {
   return {
     id: page.id,
     createdAt: timestamp(touchDate, page.created_time),
-    type: mapType(selectName(properties.TIPO)),
+    type: mapType(touchType),
+    touchType,
     contact,
     result: mapResult(selectName(properties.RESULTADO)),
     duration: durationMatch ? Number(durationMatch[1]) : 0,
