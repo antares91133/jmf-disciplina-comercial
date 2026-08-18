@@ -5,7 +5,7 @@ Dashboard personal de Jesús Martín para registrar actividad inmobiliaria, visu
 ## Funcionalidades
 
 - Registro compartido de actividades desde distintos equipos.
-- Sincronización automática con una base de Notion.
+- Lectura y registro directo en la base `🗨️ TOUCHES` de Notion.
 - Métricas de conversaciones, seguimientos y bloques de foco.
 - Visualización del ritmo semanal, embudos y próximas acciones.
 - Acceso independiente protegido por una clave propia.
@@ -28,7 +28,7 @@ npm test
 
 ## Configuración
 
-El despliegue utiliza una base Cloudflare D1 vinculada como `DB`. Las credenciales se configuran únicamente como secretos del entorno de producción:
+La actividad comercial se consulta y se registra directamente en la base `🗨️ TOUCHES` de Notion. Las credenciales se configuran únicamente como secretos del entorno de producción:
 
 - `NOTION_API_KEY`: integración privada de Notion.
 - `DASHBOARD_ACCESS_CODE`: clave de acceso independiente.

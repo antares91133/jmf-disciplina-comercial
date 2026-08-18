@@ -27,7 +27,7 @@ test("server-renders the branded discipline dashboard", async () => {
   assert.doesNotMatch(html, /Starter Project|Your site is taking shape|codex-preview/i);
 });
 
-test("ships shared persistence, Notion sync labels, and local brand assets", async () => {
+test("uses TOUCHES in Notion and local brand assets", async () => {
   const [page, route, layout] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/api/activities/route.ts", import.meta.url), "utf8"),
@@ -38,8 +38,10 @@ test("ships shared persistence, Notion sync labels, and local brand assets", asy
   ]);
 
   assert.match(layout, /lang="es-AR"/);
-  assert.match(page, /Base compartida activa/);
+  assert.match(page, /Fuente activa · TOUCHES de Notion/);
   assert.match(page, /MODO REAL/);
+  assert.match(route, /2a1716af-c1cf-8046-805b-000b99a670df/);
+  assert.match(route, /data_sources\/\$\{TOUCHES_DATA_SOURCE_ID\}\/query/);
   assert.match(route, /api\.notion\.com\/v1\/pages/);
   assert.match(route, /NOTION_API_KEY/);
   assert.doesNotMatch(page, /OneDrive|AppData|codex-clipboard/i);

@@ -19,7 +19,12 @@ type Activity = {
   nextAction: string;
   dueDate: string;
   notionPageId?: string | null;
+  notionUrl?: string;
   syncStatus?: string;
+  status?: "Pendiente" | "Realizada" | "Cancelada";
+  priority?: string;
+  summary?: string;
+  source?: "TOUCHES";
 };
 
 type StoredState = {
@@ -283,7 +288,6 @@ export default function Home() {
 
   useEffect(() => {
     let parsedState: Partial<StoredState> | null = null;
-    let legacyActivities: Activity[] = [];
     let readIssue = "";
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -295,7 +299,6 @@ export default function Home() {
     queueMicrotask(() => {
       const stored = parsedState;
       if (stored) {
-        if (Array.isArray(stored.activities)) legacyActivities = stored.activities;
         if (stored.dateKey === getDateKey(new Date())) {
           if (stored.priorities) setPriorityState(stored.priorities);
           if (Array.isArray(stored.dismissedAlerts)) setDismissedAlerts(stored.dismissedAlerts);
@@ -319,19 +322,7 @@ export default function Home() {
           return;
         }
         let payload = await response.json() as { activities?: Activity[]; notionConnected?: boolean; error?: string };
-        if (!response.ok) throw new Error(payload.error || "No se pudo abrir la base compartida.");
-
-        const remoteIds = new Set((payload.activities ?? []).map((activity) => activity.id));
-        const pendingMigration = legacyActivities.filter((activity) => !remoteIds.has(activity.id));
-        if (pendingMigration.length) {
-          for (const activity of pendingMigration) {
-            const migration = await fetch("/api/activities", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(activity) });
-            if (!migration.ok) throw new Error("No se pudieron migrar todos los registros de este equipo.");
-          }
-          response = await fetch("/api/activities", { cache: "no-store" });
-          payload = await response.json() as { activities?: Activity[]; notionConnected?: boolean; error?: string };
-          if (!response.ok) throw new Error(payload.error || "No se pudo verificar la migración.");
-        }
+        if (!response.ok) throw new Error(payload.error || "No se pudo abrir TOUCHES.");
 
         setActivities(payload.activities ?? []);
         setNotionConnected(Boolean(payload.notionConnected));
@@ -339,7 +330,7 @@ export default function Home() {
         setConnectionState("connected");
         setStorageIssue("");
       } catch (error) {
-        const message = error instanceof Error ? error.message : "No se pudo conectar con la base compartida.";
+        const message = error instanceof Error ? error.message : "No se pudo conectar con TOUCHES.";
         setConnectionState("offline");
         setStorageIssue(message);
       }
@@ -383,7 +374,7 @@ export default function Home() {
     };
   }, [formOpen]);
 
-  const scopedActivities = useMemo(() => activities.filter((activity) => isInPeriod(activity, period)), [activities, period]);
+  const scopedActivities = useMemo(() => activities.filter((activity) => activity.status !== "Pendiente" && activity.status !== "Cancelada" && isInPeriod(activity, period)), [activities, period]);
   const template = periodData[period];
   const base = demoMode ? template : {
     ...template,
@@ -395,7 +386,7 @@ export default function Home() {
   };
   const conversationAdds = scopedActivities.filter((activity) => ["Conversación útil", "Reunión acordada", "Avance"].includes(activity.result)).length;
   const followupAdds = scopedActivities.filter((activity) => activity.type === "Seguimiento").length;
-  const focusAdds = scopedActivities.filter((activity) => activity.type === "Prospección" && activity.duration >= 30).length;
+  const focusAdds = scopedActivities.filter((activity) => activity.type === "Prospección" && (demoMode ? activity.duration >= 30 : true)).length;
   const completed = base.completed + scopedActivities.length;
   const conversationValue = base.conversations[0] + conversationAdds;
   const followupValue = base.followups[0] + followupAdds;
@@ -414,16 +405,9 @@ export default function Home() {
   const visibleAlerts = alerts.filter((alert) => !dismissedAlerts.includes(alert.id));
   const visibleActions = nextActions.filter((action) => !completedActions.includes(action.id));
   const recentActivities = [...activities, ...(demoMode ? demoActivities : [])].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 4);
-  const localNextActions = useMemo(() => {
-    const latestByOpportunity = new Map<string, Activity>();
-    [...activities]
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .forEach((activity) => {
-        const key = activity.contact.trim().toLocaleLowerCase("es-AR");
-        if (activity.nextAction && activity.dueDate && !latestByOpportunity.has(key)) latestByOpportunity.set(key, activity);
-      });
-    return [...latestByOpportunity.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  }, [activities]);
+  const localNextActions = useMemo(() => activities
+    .filter((activity) => activity.status === "Pendiente" && activity.nextAction && activity.dueDate)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate)), [activities]);
   const todayKey = getDateKey(new Date());
   const overdueLocalActions = localNextActions.filter((activity) => activity.dueDate < todayKey);
   const todayLocalActions = localNextActions.filter((activity) => activity.dueDate === todayKey);
@@ -487,7 +471,7 @@ export default function Home() {
       setStorageIssue("");
       setForm(emptyForm);
       setFormOpen(false);
-      showToast(payload.activity.syncStatus === "synced" ? "Actividad guardada y sincronizada con Notion" : "Actividad guardada en la base compartida");
+      showToast(payload.activity.syncStatus === "synced" ? "Actividad guardada directamente en TOUCHES" : "Actividad guardada");
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo guardar la actividad.";
       setConnectionState("offline");
@@ -526,12 +510,12 @@ export default function Home() {
     try {
       const response = await fetch("/api/activities", { cache: "no-store" });
       const payload = await response.json() as { activities?: Activity[]; notionConnected?: boolean; error?: string };
-      if (!response.ok) throw new Error(payload.error || "No se pudo abrir la base compartida.");
+      if (!response.ok) throw new Error(payload.error || "No se pudo abrir TOUCHES.");
       setActivities(payload.activities ?? []);
       setNotionConnected(Boolean(payload.notionConnected));
       setConnectionState("connected");
       setStorageIssue("");
-      showToast("Base compartida actualizada");
+      showToast("TOUCHES actualizado");
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo recuperar la conexión.";
       setConnectionState("offline");
@@ -594,11 +578,11 @@ export default function Home() {
         </header>
 
         <div className="toolbar">
-          <div className="mode-cluster"><span className="mode-label">◆ {demoMode ? "DEMO · datos de muestra + registros compartidos" : "MODO REAL · solo tus registros compartidos"}</span><button className="text-button" type="button" onClick={() => { setDemoMode((current) => !current); showToast(demoMode ? "Ahora las métricas usan solo tus registros" : "Vista de demostración restaurada"); }}>{demoMode ? "Usar solo mis registros" : "Ver demostración"}</button></div>
+          <div className="mode-cluster"><span className="mode-label">◆ {demoMode ? "DEMO · muestra + datos de TOUCHES" : "MODO REAL · solo datos de TOUCHES"}</span><button className="text-button" type="button" onClick={() => { setDemoMode((current) => !current); showToast(demoMode ? "Ahora las métricas usan solo TOUCHES" : "Vista de demostración restaurada"); }}>{demoMode ? "Usar solo TOUCHES" : "Ver demostración"}</button></div>
           <div className="period-control" role="group" aria-label="Período">
             {(Object.keys(periodData) as Period[]).map((key) => <button type="button" key={key} aria-pressed={period === key} onClick={() => setPeriod(key)}>{periodData[key].label}</button>)}
           </div>
-          <div className="toolbar-actions"><span className={`source-label source-${connectionState}`}>{connectionState === "loading" ? "Conectando con la base compartida…" : connectionState === "offline" ? "Sin conexión · reintentá" : notionConnected ? "Base compartida activa · Notion sincronizado" : "Base compartida activa · Notion preparado"}</span><button className="primary-button" type="button" onClick={() => setFormOpen(true)} disabled={connectionState === "loading"}>＋ Registrar actividad</button></div>
+          <div className="toolbar-actions"><span className={`source-label source-${connectionState}`}>{connectionState === "loading" ? "Leyendo TOUCHES de Notion…" : connectionState === "offline" ? "Sin conexión con TOUCHES · reintentá" : notionConnected ? "Fuente activa · TOUCHES de Notion" : "TOUCHES no disponible"}</span><button className="primary-button" type="button" onClick={() => setFormOpen(true)} disabled={connectionState === "loading"}>＋ Registrar actividad</button></div>
         </div>
         {storageIssue && <div className="storage-alert" role="alert"><span><strong>Conexión interrumpida</strong>{storageIssue}</span><button type="button" onClick={retryPersistence}>Reintentar</button></div>}
 
@@ -610,7 +594,7 @@ export default function Home() {
           </article>
           <MetricCard label="Conversaciones útiles" value={conversationValue} total={base.conversations[1]} status={goalStatus(conversationValue, base.conversations[1])} note="Contacto con necesidad y próximo paso" />
           <MetricCard label="Seguimientos completados" value={followupValue} total={base.followups[1]} status={goalStatus(followupValue, base.followups[1])} tone="green" note="Puntualidad disponible al conectar agenda" />
-          <MetricCard label="Bloques de foco" value={focusValue} total={base.focus[1]} status={goalStatus(focusValue, base.focus[1])} tone="gold" note="Prospección registrada de 30 min o más" />
+          <MetricCard label={demoMode ? "Bloques de foco" : "Acciones de prospección"} value={focusValue} total={base.focus[1]} status={goalStatus(focusValue, base.focus[1])} tone="gold" note={demoMode ? "Prospección registrada de 30 min o más" : "Touches de tipo P-LIST completados"} />
         </section>
 
         <section className="work-grid" id="activity-section">
@@ -685,10 +669,10 @@ export default function Home() {
           </article>
 
           <article className="content-panel recent-panel">
-            <div className="panel-title-row"><div><h2>Registro reciente</h2><p>Tus registros compartidos, disponibles desde cualquier equipo</p></div><div className="inline-actions"><button className="text-button" type="button" onClick={exportLocalData} disabled={activities.length === 0}>Exportar</button><button className="text-button" type="button" onClick={() => setFormOpen(true)}>Añadir</button></div></div>
+            <div className="panel-title-row"><div><h2>Actividad TOUCHES</h2><p>Registros leídos directamente desde tu base de Notion</p></div><div className="inline-actions"><button className="text-button" type="button" onClick={exportLocalData} disabled={activities.length === 0}>Exportar</button><button className="text-button" type="button" onClick={() => setFormOpen(true)}>Añadir</button></div></div>
             <div className="activity-list">
-              {recentActivities.map((activity) => <div className="activity-row" key={activity.id}><span className="activity-time">{formatTime(activity.createdAt)}</span><span><strong>{activity.type} · {activity.contact}</strong><small>{activity.result} · {activity.duration} min</small><small>Próximo: {activity.nextAction} · {activity.dueDate}</small></span><em>{activity.id.startsWith("demo-") ? "Ejemplo" : activity.syncStatus === "synced" ? "Notion" : "Compartido"}</em>{!activity.id.startsWith("demo-") && <button className="delete-activity" type="button" onClick={() => deleteLocalActivity(activity.id)}>Eliminar</button>}</div>)}
-              {recentActivities.length === 0 && <p className="resolved-state">Todavía no hay actividades compartidas. Registrá la primera para iniciar el seguimiento.</p>}
+              {recentActivities.map((activity) => <div className="activity-row" key={activity.id}><span className="activity-time">{formatTime(activity.createdAt)}</span><span><strong>{activity.type} · {activity.contact}</strong><small>{activity.status ?? "Realizada"} · {activity.result}{activity.duration > 0 ? ` · ${activity.duration} min` : ""}{activity.priority ? ` · Prioridad ${activity.priority}` : ""}</small>{activity.nextAction && activity.dueDate && <small>Próximo: {activity.nextAction} · {activity.dueDate}</small>}</span><em>{activity.id.startsWith("demo-") ? "Ejemplo" : "TOUCHES"}</em>{activity.notionUrl && <a className="delete-activity" href={activity.notionUrl} target="_blank" rel="noreferrer">Abrir</a>}</div>)}
+              {recentActivities.length === 0 && <p className="resolved-state">No hay registros disponibles en TOUCHES.</p>}
             </div>
           </article>
         </section>
@@ -710,7 +694,7 @@ export default function Home() {
             </> : <>
               <div className="formula-row"><span>Plan de actividades</span><strong>{Math.round(planRate * 44)}/44</strong></div>
               <div className="formula-row"><span>Seguimientos completados</span><strong>{Math.round(followRate * 31)}/31</strong></div>
-              <div className="formula-row"><span>Bloques de foco</span><strong>{Math.round(focusRate * 25)}/25</strong></div>
+              <div className="formula-row"><span>Acciones de prospección</span><strong>{Math.round(focusRate * 25)}/25</strong></div>
             </>}
             <p className="formula-note">{demoMode ? "La vista demo incluye el checklist ilustrativo. Cambiá a modo real para excluir todos los datos de ejemplo." : "El modo real excluye prioridades y cualquier otro dato de muestra. Cierres y comisiones tampoco alteran el índice."}</p>
           </article>
@@ -724,7 +708,7 @@ export default function Home() {
         <footer className="dashboard-footer"><span><strong>Jesús Martín</strong> · AGENTE INMOBILIARIO · <a href="tel:1136587881">11-36587881</a></span><span>Principio: cada dato debe conducir a una acción.</span></footer>
       </section>
 
-      {formOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) { setFormOpen(false); setForm(emptyForm); } }}><section className="activity-modal" role="dialog" aria-modal="true" aria-labelledby="activity-modal-title" aria-describedby="activity-storage-note"><div className="modal-header"><div><p className="eyebrow">Registro operativo</p><h2 id="activity-modal-title">Nueva actividad</h2></div><button type="button" aria-label="Cerrar" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>×</button></div><p className="storage-note" id="activity-storage-note">La actividad se guarda en una base segura y compartida para verla desde cualquier equipo. La copia en Notion se realiza cuando la conexión está activa.</p><form onSubmit={submitActivity}><label>Tipo<select value={form.type} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as ActivityType }))}>{(["Prospección", "Llamada", "Seguimiento", "Reunión", "Tasación", "Visita", "Oferta", "Captación"] as ActivityType[]).map((type) => <option key={type}>{type}</option>)}</select></label><label>Contacto u oportunidad<input ref={firstFieldRef} required value={form.contact} onChange={(event) => setForm((current) => ({ ...current, contact: event.target.value }))} placeholder="Ej.: Laura · Núñez" /></label><label>Resultado<select value={form.result} onChange={(event) => setForm((current) => ({ ...current, result: event.target.value as ActivityResult }))}>{(["Sin respuesta", "Conversación útil", "Reunión acordada", "Avance", "Rechazo"] as ActivityResult[]).map((result) => <option key={result}>{result}</option>)}</select></label><label>Duración (min)<input required min="1" max="480" type="number" value={form.duration} onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))} /></label><label className="form-wide">Próxima acción<input required value={form.nextAction} onChange={(event) => setForm((current) => ({ ...current, nextAction: event.target.value }))} placeholder="La acción concreta que sigue" /></label><label className="form-wide">Fecha de próxima acción<input required type="date" value={form.dueDate} onChange={(event) => setForm((current) => ({ ...current, dueDate: event.target.value }))} /></label><div className="form-actions"><button className="secondary-button" type="button" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>Cancelar</button><button className="primary-button" type="submit">Guardar actividad</button></div></form></section></div>}
+      {formOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) { setFormOpen(false); setForm(emptyForm); } }}><section className="activity-modal" role="dialog" aria-modal="true" aria-labelledby="activity-modal-title" aria-describedby="activity-storage-note"><div className="modal-header"><div><p className="eyebrow">Registro operativo</p><h2 id="activity-modal-title">Nueva actividad</h2></div><button type="button" aria-label="Cerrar" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>×</button></div><p className="storage-note" id="activity-storage-note">La actividad se crea directamente en la base TOUCHES de Notion y queda disponible desde cualquier equipo.</p><form onSubmit={submitActivity}><label>Tipo<select value={form.type} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as ActivityType }))}>{(["Prospección", "Llamada", "Seguimiento", "Reunión", "Tasación", "Visita", "Oferta", "Captación"] as ActivityType[]).map((type) => <option key={type}>{type}</option>)}</select></label><label>Contacto u oportunidad<input ref={firstFieldRef} required value={form.contact} onChange={(event) => setForm((current) => ({ ...current, contact: event.target.value }))} placeholder="Ej.: Laura · Núñez" /></label><label>Resultado<select value={form.result} onChange={(event) => setForm((current) => ({ ...current, result: event.target.value as ActivityResult }))}>{(["Sin respuesta", "Conversación útil", "Reunión acordada", "Avance", "Rechazo"] as ActivityResult[]).map((result) => <option key={result}>{result}</option>)}</select></label><label>Duración (min)<input required min="1" max="480" type="number" value={form.duration} onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))} /></label><label className="form-wide">Próxima acción<input required value={form.nextAction} onChange={(event) => setForm((current) => ({ ...current, nextAction: event.target.value }))} placeholder="La acción concreta que sigue" /></label><label className="form-wide">Fecha de próxima acción<input required type="date" value={form.dueDate} onChange={(event) => setForm((current) => ({ ...current, dueDate: event.target.value }))} /></label><div className="form-actions"><button className="secondary-button" type="button" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>Cancelar</button><button className="primary-button" type="submit">Guardar en TOUCHES</button></div></form></section></div>}
       {toast && <div className={`toast ${toastTone}`} role={toastTone === "error" ? "alert" : "status"}>{toastTone === "error" ? "!" : "✓"} {toast}</div>}
     </main>
   );
