@@ -206,6 +206,9 @@ textarea:focus-visible {
 .mode-label, .source-label { color: var(--muted); font-size: 11px; }
 .mode-label { color: var(--gold); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .mode-cluster { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.source-label::before { content: ""; width: 7px; height: 7px; margin-right: 6px; display: inline-block; border-radius: 50%; background: var(--gold); }
+.source-connected::before { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 14%, transparent); }
+.source-offline::before { background: var(--red); }
 
 .storage-alert {
   margin: -2px 0 14px;
@@ -329,6 +332,7 @@ textarea:focus-visible {
 }
 
 .primary-button { border-color: var(--blue); color: #fff; background: #0872c8; }
+.primary-button:disabled { cursor: wait; opacity: .58; transform: none; box-shadow: none; }
 html[data-theme="dark"] .primary-button { color: #06111d; background: #63b1ff; }
 .secondary-button, .theme-button { color: var(--muted); }
 .theme-button { min-height: 36px; white-space: nowrap; }

@@ -18,10 +18,12 @@ type Activity = {
   duration: number;
   nextAction: string;
   dueDate: string;
+  notionPageId?: string | null;
+  syncStatus?: string;
 };
 
 type StoredState = {
-  activities: Activity[];
+  activities?: Activity[];
   priorities: Record<string, boolean>;
   dismissedAlerts: string[];
   completedActions: string[];
@@ -270,12 +272,14 @@ export default function Home() {
   const [toast, setToast] = useState("");
   const [toastTone, setToastTone] = useState<"success" | "error">("success");
   const [storageIssue, setStorageIssue] = useState("");
-  const [storageBlocked, setStorageBlocked] = useState(false);
+  const [connectionState, setConnectionState] = useState<"loading" | "connected" | "offline">("loading");
+  const [notionConnected, setNotionConnected] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const firstFieldRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let parsedState: Partial<StoredState> | null = null;
+    let legacyActivities: Activity[] = [];
     let readIssue = "";
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -287,7 +291,7 @@ export default function Home() {
     queueMicrotask(() => {
       const stored = parsedState;
       if (stored) {
-        if (Array.isArray(stored.activities)) setActivities(stored.activities);
+        if (Array.isArray(stored.activities)) legacyActivities = stored.activities;
         if (stored.dateKey === getDateKey(new Date())) {
           if (stored.priorities) setPriorityState(stored.priorities);
           if (Array.isArray(stored.dismissedAlerts)) setDismissedAlerts(stored.dismissedAlerts);
@@ -298,24 +302,50 @@ export default function Home() {
       }
       if (readIssue) {
         setStorageIssue(readIssue);
-        setStorageBlocked(true);
       }
       setHydrated(true);
     });
+
+    async function loadSharedActivities() {
+      try {
+        let response = await fetch("/api/activities", { cache: "no-store" });
+        let payload = await response.json() as { activities?: Activity[]; notionConnected?: boolean; error?: string };
+        if (!response.ok) throw new Error(payload.error || "No se pudo abrir la base compartida.");
+
+        const remoteIds = new Set((payload.activities ?? []).map((activity) => activity.id));
+        const pendingMigration = legacyActivities.filter((activity) => !remoteIds.has(activity.id));
+        if (pendingMigration.length) {
+          for (const activity of pendingMigration) {
+            const migration = await fetch("/api/activities", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(activity) });
+            if (!migration.ok) throw new Error("No se pudieron migrar todos los registros de este equipo.");
+          }
+          response = await fetch("/api/activities", { cache: "no-store" });
+          payload = await response.json() as { activities?: Activity[]; notionConnected?: boolean; error?: string };
+          if (!response.ok) throw new Error(payload.error || "No se pudo verificar la migración.");
+        }
+
+        setActivities(payload.activities ?? []);
+        setNotionConnected(Boolean(payload.notionConnected));
+        setConnectionState("connected");
+        setStorageIssue("");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "No se pudo conectar con la base compartida.";
+        setConnectionState("offline");
+        setStorageIssue(message);
+      }
+    }
+
+    void loadSharedActivities();
   }, []);
 
   useEffect(() => {
-    if (!hydrated || storageBlocked) return;
-    const state: StoredState = { activities, priorities: priorityState, dismissedAlerts, completedActions, theme, demoMode, dateKey: getDateKey(new Date()) };
+    if (!hydrated) return;
+    const state: StoredState = { priorities: priorityState, dismissedAlerts, completedActions, theme, demoMode, dateKey: getDateKey(new Date()) };
     const saved = writeStoredState(state);
     queueMicrotask(() => {
-      if (saved) setStorageIssue("");
-      else {
-        setStorageIssue("El navegador bloqueó el guardado. Tus últimos cambios podrían no persistir.");
-        setStorageBlocked(true);
-      }
+      if (!saved) setStorageIssue("El navegador no pudo guardar tus preferencias visuales. Las actividades siguen seguras en la base compartida.");
     });
-  }, [activities, completedActions, demoMode, dismissedAlerts, hydrated, priorityState, storageBlocked, theme]);
+  }, [completedActions, demoMode, dismissedAlerts, hydrated, priorityState, theme]);
 
   useEffect(() => {
     if (theme === "system") delete document.documentElement.dataset.theme;
@@ -389,10 +419,6 @@ export default function Home() {
   const todayLocalActions = localNextActions.filter((activity) => activity.dueDate === todayKey);
   const todayLabel = new Intl.DateTimeFormat("es-AR", { weekday: "long", day: "numeric", month: "short", timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
 
-  function getStoredState(nextActivities = activities): StoredState {
-    return { activities: nextActivities, priorities: priorityState, dismissedAlerts, completedActions, theme, demoMode, dateKey: todayKey };
-  }
-
   function showToast(message: string, tone: "success" | "error" = "success") {
     setToastTone(tone);
     setToast(message);
@@ -404,7 +430,7 @@ export default function Home() {
     document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  function submitActivity(event: FormEvent<HTMLFormElement>) {
+  async function submitActivity(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const duration = Number(form.duration);
     if (!form.contact.trim() || !form.nextAction.trim() || !form.dueDate || !Number.isFinite(duration) || duration < 1) {
@@ -421,19 +447,23 @@ export default function Home() {
       nextAction: form.nextAction.trim(),
       dueDate: form.dueDate,
     };
-    const nextActivities = [activity, ...activities];
-    if (!writeStoredState(getStoredState(nextActivities))) {
-      setStorageIssue("No se pudo guardar la actividad. Liberá espacio o habilitá el almacenamiento del navegador y reintentá.");
-      setStorageBlocked(true);
-      showToast("La actividad no se guardó", "error");
-      return;
+    try {
+      const response = await fetch("/api/activities", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(activity) });
+      const payload = await response.json() as { activity?: Activity; notionConnected?: boolean; error?: string };
+      if (!response.ok || !payload.activity) throw new Error(payload.error || "No se pudo guardar la actividad.");
+      setActivities((current) => [payload.activity!, ...current.filter((item) => item.id !== payload.activity!.id)]);
+      setNotionConnected(Boolean(payload.notionConnected));
+      setConnectionState("connected");
+      setStorageIssue("");
+      setForm(emptyForm);
+      setFormOpen(false);
+      showToast(payload.activity.syncStatus === "synced" ? "Actividad guardada y sincronizada con Notion" : "Actividad guardada en la base compartida");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "No se pudo guardar la actividad.";
+      setConnectionState("offline");
+      setStorageIssue(message);
+      showToast("La actividad no se guardó. Reintentá cuando haya conexión", "error");
     }
-    setStorageIssue("");
-    setStorageBlocked(false);
-    setActivities(nextActivities);
-    setForm(emptyForm);
-    setFormOpen(false);
-    showToast("Actividad registrada y métricas actualizadas");
   }
 
   function exportLocalData() {
@@ -444,29 +474,40 @@ export default function Home() {
     link.download = `actividad-inmobiliaria-${getDateKey(new Date())}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    showToast("Copia local exportada");
+    showToast("Copia JSON exportada");
   }
 
-  function deleteLocalActivity(id: string) {
-    const nextActivities = activities.filter((activity) => activity.id !== id);
-    if (!writeStoredState(getStoredState(nextActivities))) {
-      setStorageIssue("No se pudo guardar la eliminación. El registro permanece en este dispositivo.");
-      setStorageBlocked(true);
+  async function deleteLocalActivity(id: string) {
+    try {
+      const response = await fetch(`/api/activities?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(payload.error || "No se pudo eliminar el registro.");
+      setActivities((current) => current.filter((activity) => activity.id !== id));
+      showToast("Registro eliminado de la base compartida");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "No se pudo eliminar el registro.";
+      setStorageIssue(message);
       showToast("No se pudo eliminar el registro", "error");
-      return;
     }
-    setActivities(nextActivities);
-    showToast("Registro local eliminado");
   }
 
-  function retryPersistence() {
-    if (writeStoredState(getStoredState())) {
+  async function retryPersistence() {
+    setConnectionState("loading");
+    try {
+      const response = await fetch("/api/activities", { cache: "no-store" });
+      const payload = await response.json() as { activities?: Activity[]; notionConnected?: boolean; error?: string };
+      if (!response.ok) throw new Error(payload.error || "No se pudo abrir la base compartida.");
+      setActivities(payload.activities ?? []);
+      setNotionConnected(Boolean(payload.notionConnected));
+      setConnectionState("connected");
       setStorageIssue("");
-      setStorageBlocked(false);
-      showToast("Almacenamiento local restablecido");
-      return;
+      showToast("Base compartida actualizada");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "No se pudo recuperar la conexión.";
+      setConnectionState("offline");
+      setStorageIssue(message);
+      showToast("La conexión todavía no está disponible", "error");
     }
-    showToast("El navegador continúa bloqueando el guardado", "error");
   }
 
   const nextTheme: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
@@ -506,13 +547,13 @@ export default function Home() {
         </header>
 
         <div className="toolbar">
-          <div className="mode-cluster"><span className="mode-label">◆ {demoMode ? "DEMO · datos de muestra + registros locales" : "MODO REAL LOCAL · solo tus registros"}</span><button className="text-button" type="button" onClick={() => { setDemoMode((current) => !current); showToast(demoMode ? "Ahora las métricas usan solo tus registros" : "Vista de demostración restaurada"); }}>{demoMode ? "Usar solo mis registros" : "Ver demostración"}</button></div>
+          <div className="mode-cluster"><span className="mode-label">◆ {demoMode ? "DEMO · datos de muestra + registros compartidos" : "MODO REAL · solo tus registros compartidos"}</span><button className="text-button" type="button" onClick={() => { setDemoMode((current) => !current); showToast(demoMode ? "Ahora las métricas usan solo tus registros" : "Vista de demostración restaurada"); }}>{demoMode ? "Usar solo mis registros" : "Ver demostración"}</button></div>
           <div className="period-control" role="group" aria-label="Período">
             {(Object.keys(periodData) as Period[]).map((key) => <button type="button" key={key} aria-pressed={period === key} onClick={() => setPeriod(key)}>{periodData[key].label}</button>)}
           </div>
-          <div className="toolbar-actions"><span className="source-label">Sin conexión a Notion · almacenamiento en este dispositivo</span><button className="primary-button" type="button" onClick={() => setFormOpen(true)}>＋ Registrar actividad</button></div>
+          <div className="toolbar-actions"><span className={`source-label source-${connectionState}`}>{connectionState === "loading" ? "Conectando con la base compartida…" : connectionState === "offline" ? "Sin conexión · reintentá" : notionConnected ? "Base compartida activa · Notion sincronizado" : "Base compartida activa · Notion preparado"}</span><button className="primary-button" type="button" onClick={() => setFormOpen(true)} disabled={connectionState === "loading"}>＋ Registrar actividad</button></div>
         </div>
-        {storageIssue && <div className="storage-alert" role="alert"><span><strong>Guardado local interrumpido</strong>{storageIssue}</span><button type="button" onClick={retryPersistence}>Reintentar</button></div>}
+        {storageIssue && <div className="storage-alert" role="alert"><span><strong>Conexión interrumpida</strong>{storageIssue}</span><button type="button" onClick={retryPersistence}>Reintentar</button></div>}
 
         <section className="metric-grid" aria-label="Indicadores controlables">
           <article className="metric-card score-card">
@@ -569,7 +610,7 @@ export default function Home() {
                 {visibleAlerts.length === 0 && <p className="resolved-state">✓ No quedan ejemplos visibles; se restaurarán mañana.</p>}
               </div>
             </> : <>
-              <div className="panel-title-row"><div><h2>Autocontrol real</h2><p>Excepciones derivadas de tus próximas acciones locales</p></div><span className={overdueLocalActions.length ? "danger-status" : "good-status"}>{overdueLocalActions.length ? `! ${overdueLocalActions.length} vencidas` : "✓ En orden"}</span></div>
+              <div className="panel-title-row"><div><h2>Autocontrol real</h2><p>Excepciones derivadas de tus próximas acciones compartidas</p></div><span className={overdueLocalActions.length ? "danger-status" : "good-status"}>{overdueLocalActions.length ? `! ${overdueLocalActions.length} vencidas` : "✓ En orden"}</span></div>
               <div className="alert-list">
                 {overdueLocalActions.length > 0 && <div className="alert-item danger"><span className="alert-icon" aria-hidden="true">!</span><span><strong>{overdueLocalActions.length} {overdueLocalActions.length === 1 ? "acción vencida" : "acciones vencidas"}</strong><small>Avanzalas o registrá el nuevo próximo paso.</small></span><button type="button" onClick={() => goToSection("portfolio-section")}>Ver</button></div>}
                 {todayLocalActions.length > 0 && <div className="alert-item warning"><span className="alert-icon" aria-hidden="true">⌛</span><span><strong>{todayLocalActions.length} {todayLocalActions.length === 1 ? "acción vence" : "acciones vencen"} hoy</strong><small>Reservá un bloque concreto para completarlas.</small></span><button type="button" onClick={() => goToSection("portfolio-section")}>Ver</button></div>}
@@ -597,10 +638,10 @@ export default function Home() {
           </article>
 
           <article className="content-panel recent-panel">
-            <div className="panel-title-row"><div><h2>Registro reciente</h2><p>Tus registros locales, ordenados por fecha</p></div><div className="inline-actions"><button className="text-button" type="button" onClick={exportLocalData} disabled={activities.length === 0}>Exportar</button><button className="text-button" type="button" onClick={() => setFormOpen(true)}>Añadir</button></div></div>
+            <div className="panel-title-row"><div><h2>Registro reciente</h2><p>Tus registros compartidos, disponibles desde cualquier equipo</p></div><div className="inline-actions"><button className="text-button" type="button" onClick={exportLocalData} disabled={activities.length === 0}>Exportar</button><button className="text-button" type="button" onClick={() => setFormOpen(true)}>Añadir</button></div></div>
             <div className="activity-list">
-              {recentActivities.map((activity) => <div className="activity-row" key={activity.id}><span className="activity-time">{formatTime(activity.createdAt)}</span><span><strong>{activity.type} · {activity.contact}</strong><small>{activity.result} · {activity.duration} min</small><small>Próximo: {activity.nextAction} · {activity.dueDate}</small></span><em>{activity.id.startsWith("demo-") ? "Ejemplo" : "Local"}</em>{!activity.id.startsWith("demo-") && <button className="delete-activity" type="button" onClick={() => deleteLocalActivity(activity.id)}>Eliminar</button>}</div>)}
-              {recentActivities.length === 0 && <p className="resolved-state">Todavía no hay actividades locales. Registrá la primera para iniciar el seguimiento.</p>}
+              {recentActivities.map((activity) => <div className="activity-row" key={activity.id}><span className="activity-time">{formatTime(activity.createdAt)}</span><span><strong>{activity.type} · {activity.contact}</strong><small>{activity.result} · {activity.duration} min</small><small>Próximo: {activity.nextAction} · {activity.dueDate}</small></span><em>{activity.id.startsWith("demo-") ? "Ejemplo" : activity.syncStatus === "synced" ? "Notion" : "Compartido"}</em>{!activity.id.startsWith("demo-") && <button className="delete-activity" type="button" onClick={() => deleteLocalActivity(activity.id)}>Eliminar</button>}</div>)}
+              {recentActivities.length === 0 && <p className="resolved-state">Todavía no hay actividades compartidas. Registrá la primera para iniciar el seguimiento.</p>}
             </div>
           </article>
         </section>
@@ -636,7 +677,7 @@ export default function Home() {
         <footer className="dashboard-footer"><span><strong>Jesús Martín</strong> · AGENTE INMOBILIARIO · <a href="tel:1136587881">11-36587881</a></span><span>Principio: cada dato debe conducir a una acción.</span></footer>
       </section>
 
-      {formOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) { setFormOpen(false); setForm(emptyForm); } }}><section className="activity-modal" role="dialog" aria-modal="true" aria-labelledby="activity-modal-title" aria-describedby="activity-storage-note"><div className="modal-header"><div><p className="eyebrow">Registro operativo</p><h2 id="activity-modal-title">Nueva actividad</h2></div><button type="button" aria-label="Cerrar" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>×</button></div><p className="storage-note" id="activity-storage-note">Se guarda únicamente en este navegador, sin respaldo ni cifrado. Evitá información sensible hasta conectar la base de Notion y exportá copias periódicas.</p><form onSubmit={submitActivity}><label>Tipo<select value={form.type} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as ActivityType }))}>{(["Prospección", "Llamada", "Seguimiento", "Reunión", "Tasación", "Visita", "Oferta", "Captación"] as ActivityType[]).map((type) => <option key={type}>{type}</option>)}</select></label><label>Contacto u oportunidad<input ref={firstFieldRef} required value={form.contact} onChange={(event) => setForm((current) => ({ ...current, contact: event.target.value }))} placeholder="Ej.: Laura · Núñez" /></label><label>Resultado<select value={form.result} onChange={(event) => setForm((current) => ({ ...current, result: event.target.value as ActivityResult }))}>{(["Sin respuesta", "Conversación útil", "Reunión acordada", "Avance", "Rechazo"] as ActivityResult[]).map((result) => <option key={result}>{result}</option>)}</select></label><label>Duración (min)<input required min="1" max="480" type="number" value={form.duration} onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))} /></label><label className="form-wide">Próxima acción<input required value={form.nextAction} onChange={(event) => setForm((current) => ({ ...current, nextAction: event.target.value }))} placeholder="La acción concreta que sigue" /></label><label className="form-wide">Fecha de próxima acción<input required type="date" value={form.dueDate} onChange={(event) => setForm((current) => ({ ...current, dueDate: event.target.value }))} /></label><div className="form-actions"><button className="secondary-button" type="button" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>Cancelar</button><button className="primary-button" type="submit">Guardar actividad</button></div></form></section></div>}
+      {formOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) { setFormOpen(false); setForm(emptyForm); } }}><section className="activity-modal" role="dialog" aria-modal="true" aria-labelledby="activity-modal-title" aria-describedby="activity-storage-note"><div className="modal-header"><div><p className="eyebrow">Registro operativo</p><h2 id="activity-modal-title">Nueva actividad</h2></div><button type="button" aria-label="Cerrar" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>×</button></div><p className="storage-note" id="activity-storage-note">La actividad se guarda en una base segura y compartida para verla desde cualquier equipo. La copia en Notion se realiza cuando la conexión está activa.</p><form onSubmit={submitActivity}><label>Tipo<select value={form.type} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as ActivityType }))}>{(["Prospección", "Llamada", "Seguimiento", "Reunión", "Tasación", "Visita", "Oferta", "Captación"] as ActivityType[]).map((type) => <option key={type}>{type}</option>)}</select></label><label>Contacto u oportunidad<input ref={firstFieldRef} required value={form.contact} onChange={(event) => setForm((current) => ({ ...current, contact: event.target.value }))} placeholder="Ej.: Laura · Núñez" /></label><label>Resultado<select value={form.result} onChange={(event) => setForm((current) => ({ ...current, result: event.target.value as ActivityResult }))}>{(["Sin respuesta", "Conversación útil", "Reunión acordada", "Avance", "Rechazo"] as ActivityResult[]).map((result) => <option key={result}>{result}</option>)}</select></label><label>Duración (min)<input required min="1" max="480" type="number" value={form.duration} onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))} /></label><label className="form-wide">Próxima acción<input required value={form.nextAction} onChange={(event) => setForm((current) => ({ ...current, nextAction: event.target.value }))} placeholder="La acción concreta que sigue" /></label><label className="form-wide">Fecha de próxima acción<input required type="date" value={form.dueDate} onChange={(event) => setForm((current) => ({ ...current, dueDate: event.target.value }))} /></label><div className="form-actions"><button className="secondary-button" type="button" onClick={() => { setFormOpen(false); setForm(emptyForm); }}>Cancelar</button><button className="primary-button" type="submit">Guardar actividad</button></div></form></section></div>}
       {toast && <div className={`toast ${toastTone}`} role={toastTone === "error" ? "alert" : "status"}>{toastTone === "error" ? "!" : "✓"} {toast}</div>}
     </main>
   );

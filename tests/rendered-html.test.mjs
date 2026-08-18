@@ -27,9 +27,10 @@ test("server-renders the branded discipline dashboard", async () => {
   assert.doesNotMatch(html, /Starter Project|Your site is taking shape|codex-preview/i);
 });
 
-test("ships only deployable local assets and explicit data-source labels", async () => {
-  const [page, layout] = await Promise.all([
+test("ships shared persistence, Notion sync labels, and local brand assets", async () => {
+  const [page, route, layout] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/activities/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
     access(new URL("../public/jesus-martin.jpg", import.meta.url)),
     access(new URL("../public/logo-dark.jpg", import.meta.url)),
@@ -37,7 +38,9 @@ test("ships only deployable local assets and explicit data-source labels", async
   ]);
 
   assert.match(layout, /lang="es-AR"/);
-  assert.match(page, /Sin conexión a Notion/);
-  assert.match(page, /MODO REAL LOCAL/);
+  assert.match(page, /Base compartida activa/);
+  assert.match(page, /MODO REAL/);
+  assert.match(route, /api\.notion\.com\/v1\/pages/);
+  assert.match(route, /NOTION_API_KEY/);
   assert.doesNotMatch(page, /OneDrive|AppData|codex-clipboard/i);
 });
