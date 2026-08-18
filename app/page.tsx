@@ -274,6 +274,10 @@ export default function Home() {
   const [storageIssue, setStorageIssue] = useState("");
   const [connectionState, setConnectionState] = useState<"loading" | "connected" | "offline">("loading");
   const [notionConnected, setNotionConnected] = useState(false);
+  const [accessState, setAccessState] = useState<"checking" | "locked" | "unlocked">("checking");
+  const [accessCode, setAccessCode] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const firstFieldRef = useRef<HTMLInputElement>(null);
 
@@ -309,6 +313,11 @@ export default function Home() {
     async function loadSharedActivities() {
       try {
         let response = await fetch("/api/activities", { cache: "no-store" });
+        if (response.status === 401) {
+          setAccessState("locked");
+          setConnectionState("offline");
+          return;
+        }
         let payload = await response.json() as { activities?: Activity[]; notionConnected?: boolean; error?: string };
         if (!response.ok) throw new Error(payload.error || "No se pudo abrir la base compartida.");
 
@@ -326,6 +335,7 @@ export default function Home() {
 
         setActivities(payload.activities ?? []);
         setNotionConnected(Boolean(payload.notionConnected));
+        setAccessState("unlocked");
         setConnectionState("connected");
         setStorageIssue("");
       } catch (error) {
@@ -425,6 +435,26 @@ export default function Home() {
     window.setTimeout(() => setToast(""), 2600);
   }
 
+  async function unlockDashboard(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!accessCode.trim()) return;
+    setLoggingIn(true);
+    setLoginError("");
+    try {
+      const response = await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: accessCode.trim() }),
+      });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(payload.error || "No se pudo validar la clave.");
+      window.location.reload();
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "No se pudo validar la clave.");
+      setLoggingIn(false);
+    }
+  }
+
   function goToSection(sectionId: string) {
     setActiveSection(sectionId);
     document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -515,6 +545,23 @@ export default function Home() {
 
   return (
     <main className="dashboard-shell">
+      {accessState !== "unlocked" && (
+        <section className="access-gate" aria-label="Acceso privado al dashboard">
+          <form className="access-card" onSubmit={unlockDashboard}>
+            <img src="/logo-light.jpg" alt="Jesús Martín Frade" />
+            <p className="eyebrow">ACCESO INDEPENDIENTE</p>
+            <h1>Centro de disciplina comercial</h1>
+            <p>Ingresá tu clave personal para abrir el dashboard desde cualquier equipo.</p>
+            {accessState === "checking" ? <div className="access-loading" role="status">Verificando acceso…</div> : <>
+              <label htmlFor="dashboard-code">Clave de acceso</label>
+              <input id="dashboard-code" type="password" autoComplete="current-password" value={accessCode} onChange={(event) => setAccessCode(event.target.value)} autoFocus required />
+              {loginError && <div className="access-error" role="alert">{loginError}</div>}
+              <button className="primary-button" type="submit" disabled={loggingIn}>{loggingIn ? "Ingresando…" : "Ingresar"}</button>
+            </>}
+            <small>Jesús Martín · Agente Inmobiliario · 11-36587881</small>
+          </form>
+        </section>
+      )}
       <aside className="sidebar" aria-label="Navegación principal">
         <div className="brand-block">
           <picture><source media="(prefers-color-scheme: dark)" srcSet="/logo-dark.jpg" /><img src="/logo-light.jpg" alt="Logo Jesús Martín Frade" /></picture>

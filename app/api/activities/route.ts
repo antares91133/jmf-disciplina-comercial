@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { isDashboardAuthorized } from "../../lib/dashboard-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ const activityResults = new Set(["Sin respuesta", "Conversación útil", "Reuni�
 type RuntimeEnv = {
   DB?: Database;
   NOTION_API_KEY?: string;
+  DASHBOARD_ACCESS_CODE?: string;
 };
 
 type PreparedStatement = {
@@ -58,8 +60,8 @@ function getDatabase() {
   return database;
 }
 
-function getUserId(request: Request) {
-  return request.headers.get("oai-authenticated-user-id") ?? "private-owner";
+function getUserId() {
+  return "jesus-martin";
 }
 
 async function ensureSchema(database: Database) {
@@ -172,8 +174,9 @@ async function syncPending(database: Database, userId: string, apiKey: string) {
 
 export async function GET(request: Request) {
   try {
+    if (!await isDashboardAuthorized(request, runtime())) return Response.json({ error: "Acceso no autorizado." }, { status: 401 });
     const database = getDatabase();
-    const userId = getUserId(request);
+    const userId = getUserId();
     await ensureSchema(database);
     const apiKey = runtime().NOTION_API_KEY?.trim();
     if (apiKey) await syncPending(database, userId, apiKey);
@@ -187,6 +190,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    if (!await isDashboardAuthorized(request, runtime())) return Response.json({ error: "Acceso no autorizado." }, { status: 401 });
     const payload = await request.json() as ActivityPayload;
     const id = payload.id?.trim() || crypto.randomUUID();
     const createdAt = payload.createdAt && !Number.isNaN(Date.parse(payload.createdAt)) ? payload.createdAt : new Date().toISOString();
@@ -200,7 +204,7 @@ export async function POST(request: Request) {
     }
 
     const database = getDatabase();
-    const userId = getUserId(request);
+    const userId = getUserId();
     const apiKey = runtime().NOTION_API_KEY?.trim();
     const now = new Date().toISOString();
     await ensureSchema(database);
@@ -237,11 +241,12 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    if (!await isDashboardAuthorized(request, runtime())) return Response.json({ error: "Acceso no autorizado." }, { status: 401 });
     const id = new URL(request.url).searchParams.get("id")?.trim();
     if (!id) return Response.json({ error: "Falta el identificador." }, { status: 400 });
 
     const database = getDatabase();
-    const userId = getUserId(request);
+    const userId = getUserId();
     await ensureSchema(database);
     const existing = await database.prepare("SELECT notion_page_id AS notionPageId FROM activities WHERE id = ? AND user_id = ?").bind(id, userId).first<{ notionPageId: string | null }>();
     if (!existing) return Response.json({ error: "Registro inexistente." }, { status: 404 });
