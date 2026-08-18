@@ -437,7 +437,9 @@ export default function Home() {
     matching.forEach((activity) => { bars[getActivityBucketIndex(activity, period)] += 1; });
     return { ...touchType, total: matching.length, bars, maximum: Math.max(...bars, 1) };
   });
-  const totalTouchesInPeriod = touchTypeCharts.reduce((sum, chart) => sum + chart.total, 0);
+  const totalTouchesInPeriod = scopedActivities.length;
+  const typedTouchesInPeriod = touchTypeCharts.reduce((sum, chart) => sum + chart.total, 0);
+  const untypedTouchesInPeriod = totalTouchesInPeriod - typedTouchesInPeriod;
   const funnel = funnels[funnelKey];
   const visibleAlerts = alerts.filter((alert) => !dismissedAlerts.includes(alert.id));
   const visibleActions = nextActions.filter((action) => !completedActions.includes(action.id));
@@ -662,7 +664,7 @@ export default function Home() {
         </section>
 
         <section className="content-panel type-analysis-panel" aria-labelledby="type-analysis-title">
-          <div className="panel-title-row type-analysis-heading"><div><p className="eyebrow">Desglose de actividad</p><h2 id="type-analysis-title">TOUCHES por TIPO · {template.label.toLowerCase()}</h2><p>Un chart por cada opción select del campo TIPO en Notion · solo actividades realizadas</p></div><span className="type-total"><strong>{totalTouchesInPeriod}</strong> touches</span></div>
+          <div className="panel-title-row type-analysis-heading"><div><p className="eyebrow">Desglose de actividad</p><h2 id="type-analysis-title">TOUCHES por TIPO · {template.label.toLowerCase()}</h2><p>Un chart por cada opción select del campo TIPO en Notion · solo actividades realizadas</p></div><span className="type-total"><strong>{totalTouchesInPeriod}</strong> touches{untypedTouchesInPeriod > 0 && <small>{untypedTouchesInPeriod} sin TIPO</small>}</span></div>
           <div className="type-chart-grid">
             {touchTypeCharts.map((chart) => {
               const share = totalTouchesInPeriod ? Math.round((chart.total / totalTouchesInPeriod) * 100) : 0;
